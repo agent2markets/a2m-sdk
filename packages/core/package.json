@@ -1,0 +1,37 @@
+{
+  "name": "@a2m-protocol/core",
+  "version": "0.1.0",
+  "description": "A2M protocol types, Go-compatible canonical serialization, and zero-dependency Web Crypto Ed25519 decision signing & offline verification.",
+  "license": "Apache-2.0",
+  "author": "Agent-to-Markets (A2M)",
+  "homepage": "https://a2m.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/agent2markets/a2m-sdk.git",
+    "directory": "packages/core"
+  },
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./fixtures/verify.json": "./fixtures/verify.json"
+  },
+  "files": [
+    "dist",
+    "fixtures",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "a2m-sdk-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build": "npm run build -w @a2m-protocol/core && npm run build -w @a2m-protocol/sdk && npm run build -w @a2m-protocol/mcp",
+    "typecheck": "npm run build && tsc -p tsconfig.examples.json --noEmit",
+    "test": "node --test test/core.test.mjs test/sdk.test.mjs test/mcp.test.mjs",
+    "clean": "rm -rf packages/*/dist"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.25.0",
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3",
+    "zod": "^3.24.2"
+  }
+}

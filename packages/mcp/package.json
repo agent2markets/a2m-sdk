@@ -1,0 +1,38 @@
+{
+  "name": "@a2m-protocol/mcp",
+  "version": "0.1.0",
+  "description": "MCP tool handler factories for integrating existing MCP servers with A2M managed execution or keyless pre-trade guard authorization.",
+  "license": "Apache-2.0",
+  "author": "Agent-to-Markets (A2M)",
+  "homepage": "https://a2m.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/agent2markets/a2m-sdk.git",
+    "directory": "packages/mcp"
+  },
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@a2m-protocol/sdk": "0.1.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  }
+}

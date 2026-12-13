@@ -1,0 +1,42 @@
+{
+  "name": "@a2m-protocol/sdk",
+  "version": "0.1.0",
+  "description": "Vendor-neutral A2M HTTP v2 TypeScript client for pre-trade check, managed execution, keyless authorization, execution reports, and public key discovery.",
+  "license": "Apache-2.0",
+  "author": "Agent-to-Markets (A2M)",
+  "homepage": "https://a2m.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/agent2markets/a2m-sdk.git",
+    "directory": "packages/sdk"
+  },
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "import": "./dist/http.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@a2m-protocol/core": "0.1.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  }
+}
