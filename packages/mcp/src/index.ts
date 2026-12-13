@@ -1,5 +1,6 @@
 export {
   assertClientHookDecision,
+  compareDecimals,
   createGuardHandler,
   createOrderHandlers,
   type ApprovedDecision,

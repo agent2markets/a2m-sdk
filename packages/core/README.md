@@ -14,10 +14,13 @@ npm install @a2m-protocol/core
 ## Offline verification example
 
 ```ts
-import { verifyDecision } from '@a2m-protocol/core';
+import { verifyDecision, type PublicKey, type SignedDecision } from '@a2m-protocol/core';
 import fixture from '@a2m-protocol/core/fixtures/verify.json' with { type: 'json' };
 
-const valid = await verifyDecision(fixture.signedDecision, fixture.trustedKeys);
+const valid = await verifyDecision(
+  fixture.signedDecision as SignedDecision,
+  fixture.trustedKeys as PublicKey[]
+);
 console.log('signature valid:', valid); // true
 ```
 

@@ -36,6 +36,7 @@ const reply = await client.authorize(
     environment: 'paper',
     account_ref: 'external:paper-01',
     reference_price: '100000',
+    available_margin_usd: '15000',
   }
 );
 

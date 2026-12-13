@@ -26,15 +26,40 @@ export interface GuardOptions<Args> {
   now?: () => number;
 }
 
+const DECIMAL_RE = /^([+-]?)(\d+)(?:\.(\d+))?$/;
+
+function parseDecimalParts(raw: string): { neg: boolean; intPart: string; fracPart: string } {
+  const m = DECIMAL_RE.exec(raw.trim());
+  if (!m) {
+    throw new Error(`Invalid decimal string: "${raw}"`);
+  }
+  const intPart = m[2].replace(/^0+(?=\d)/, '');
+  const fracPart = (m[3] ?? '').replace(/0+$/, '');
+  const isZero = intPart === '0' && fracPart === '';
+  return { neg: !isZero && m[1] === '-', intPart, fracPart };
+}
+
+/**
+ * Exact arbitrary-precision decimal comparison (e.g. "0.0100" == "0.01",
+ * "10000000.000000001" < "10000000.000000002").
+ */
+export function compareDecimals(a: string, b: string): -1 | 0 | 1 {
+  const pa = parseDecimalParts(a);
+  const pb = parseDecimalParts(b);
+  const scale = Math.max(pa.fracPart.length, pb.fracPart.length);
+  const va =
+    BigInt(pa.intPart + pa.fracPart.padEnd(scale, '0')) * (pa.neg ? -1n : 1n);
+  const vb =
+    BigInt(pb.intPart + pb.fracPart.padEnd(scale, '0')) * (pb.neg ? -1n : 1n);
+  if (va < vb) return -1;
+  if (va > vb) return 1;
+  return 0;
+}
+
 function decimalsEqual(a: string | undefined, b: string | undefined): boolean {
   if (a === undefined && b === undefined) return true;
   if (a === undefined || b === undefined) return false;
-  const na = Number(a);
-  const nb = Number(b);
-  if (Number.isFinite(na) && Number.isFinite(nb)) {
-    return na === nb;
-  }
-  return a.trim() === b.trim();
+  return compareDecimals(a, b) === 0;
 }
 
 export function assertClientHookDecision(
@@ -62,6 +87,20 @@ export function assertClientHookDecision(
   if (d.account_key.venue.toLowerCase() !== intent.venue.toLowerCase()) {
     throw new Error(`Decision venue "${d.account_key.venue}" does not match "${intent.venue}"`);
   }
+
+  // Match Go authorize_external.go default account_ref rule: omitted -> "external:<agent_id>"
+  const expectedAccountRef = snapshot.account_ref?.trim() || `external:${d.agent_id}`;
+  if (d.account_key.account_ref !== expectedAccountRef) {
+    throw new Error(
+      `Decision account_ref "${d.account_key.account_ref}" does not match expected "${expectedAccountRef}"`
+    );
+  }
+  if (snapshot.environment && d.account_key.environment !== snapshot.environment) {
+    throw new Error(
+      `Decision environment "${d.account_key.environment}" does not match snapshot "${snapshot.environment}"`
+    );
+  }
+
   if (d.instrument.toUpperCase() !== intent.instrument.toUpperCase()) {
     throw new Error(`Decision instrument "${d.instrument}" does not match "${intent.instrument}"`);
   }
@@ -74,28 +113,49 @@ export function assertClientHookDecision(
   if (d.time_in_force !== intent.time_in_force) {
     throw new Error(`Decision time_in_force "${d.time_in_force}" does not match "${intent.time_in_force}"`);
   }
-  if (snapshot.account_ref && d.account_key.account_ref !== snapshot.account_ref) {
-    throw new Error(
-      `Decision account_ref "${d.account_key.account_ref}" does not match snapshot "${snapshot.account_ref}"`
-    );
+  if (intent.reduce_only !== undefined && d.reduce_only !== intent.reduce_only) {
+    throw new Error(`Decision reduce_only=${d.reduce_only} does not match ${intent.reduce_only}`);
   }
-  if (snapshot.environment && d.account_key.environment !== snapshot.environment) {
-    throw new Error(
-      `Decision environment "${d.account_key.environment}" does not match snapshot "${snapshot.environment}"`
-    );
+  if (intent.margin_mode && d.margin_mode !== intent.margin_mode) {
+    throw new Error(`Decision margin_mode "${d.margin_mode}" does not match "${intent.margin_mode}"`);
   }
-  if (intent.limit_price !== undefined && !decimalsEqual(d.limit_price, intent.limit_price)) {
-    throw new Error(`Decision limit_price "${d.limit_price}" does not match "${intent.limit_price}"`);
-  }
-  if (d.verdict === 'ACCEPT' && intent.qty !== undefined && !decimalsEqual(d.qty, intent.qty)) {
-    throw new Error(`Decision qty "${d.qty}" does not match requested "${intent.qty}"`);
-  }
-  if (d.verdict === 'RESIZE') {
-    if (!d.qty) {
-      throw new Error('RESIZE decision is missing signed qty');
+
+  for (const [field, reqVal, decVal] of [
+    ['limit_price', intent.limit_price, d.limit_price],
+    ['stop_price', intent.stop_price, d.stop_price],
+    ['trail_price', intent.trail_price, d.trail_price],
+    ['trail_percent', intent.trail_percent, d.trail_percent],
+    ['leverage', intent.leverage, d.leverage],
+  ] as const) {
+    if (reqVal !== undefined && !decimalsEqual(decVal, reqVal)) {
+      throw new Error(`Decision ${field} "${decVal}" does not match requested "${reqVal}"`);
     }
-    if (intent.qty !== undefined && !decimalsEqual(d.requested_qty, intent.qty)) {
-      throw new Error(`RESIZE requested_qty "${d.requested_qty}" does not match "${intent.qty}"`);
+  }
+
+  if (d.verdict === 'ACCEPT') {
+    if (intent.qty !== undefined && !decimalsEqual(d.qty, intent.qty)) {
+      throw new Error(`Decision qty "${d.qty}" does not match requested "${intent.qty}"`);
+    }
+    if (intent.notional !== undefined && !decimalsEqual(d.notional, intent.notional)) {
+      throw new Error(`Decision notional "${d.notional}" does not match requested "${intent.notional}"`);
+    }
+  } else {
+    // RESIZE: signed qty must be strictly positive and strictly smaller than requested qty
+    if (!d.qty || compareDecimals(d.qty, '0') <= 0) {
+      throw new Error(`RESIZE decision qty "${d.qty}" must be positive`);
+    }
+    if (intent.qty !== undefined) {
+      if (!decimalsEqual(d.requested_qty, intent.qty)) {
+        throw new Error(`RESIZE requested_qty "${d.requested_qty}" does not match "${intent.qty}"`);
+      }
+      if (compareDecimals(d.qty, intent.qty) >= 0) {
+        throw new Error(`RESIZE qty "${d.qty}" must be smaller than requested "${intent.qty}"`);
+      }
+    }
+    if (intent.notional !== undefined && d.notional !== undefined) {
+      if (compareDecimals(d.notional, '0') <= 0 || compareDecimals(d.notional, intent.notional) > 0) {
+        throw new Error(`RESIZE notional "${d.notional}" must be positive and <= "${intent.notional}"`);
+      }
     }
   }
 }
@@ -114,8 +174,7 @@ export function createOrderHandlers<Args>(
   return {
     async check(args: Args): Promise<McpToolResult> {
       try {
-        const intent = toIntent(args);
-        const result = await client.check(intent);
+        const result = await client.check(toIntent(args));
         return formatCheckResult(result);
       } catch (err) {
         return formatErrorResult(err);
@@ -124,8 +183,7 @@ export function createOrderHandlers<Args>(
 
     async place(args: Args): Promise<McpToolResult> {
       try {
-        const intent = toIntent(args);
-        const result = await client.place(intent);
+        const result = await client.place(toIntent(args));
         return formatPlaceResult(result);
       } catch (err) {
         return formatErrorResult(err);
@@ -137,7 +195,9 @@ export function createOrderHandlers<Args>(
 /**
  * Keyless pre-trade guard handler: keeps venue keys and order execution inside the host MCP server.
  * Authorizes via `client.authorize`, verifies the Ed25519 signature against `client.keys()`,
- * enforces client-hook invariants, invokes `execute` at most once, and reports execution back to A2M.
+ * enforces client-hook invariants, invokes `execute` at most once per handler call, and reports
+ * execution back to A2M. Cross-call idempotency is the host executor's responsibility keyed by
+ * `approved.client_order_id`.
  */
 export function createGuardHandler<Args>(
   client: Pick<Client, 'authorize' | 'keys' | 'reportExecution'>,

@@ -4,6 +4,8 @@ export type OrderType = 'limit' | 'market' | 'stop' | 'stop_limit' | 'trailing_s
 
 export type TimeInForce = 'gtc' | 'ioc' | 'fok' | 'post_only' | 'day' | 'gtd' | 'opg' | 'cls';
 
+export type SingleLegOrderClass = 'simple';
+
 export type OrderClass = 'simple' | 'bracket' | 'oto' | 'oco' | 'mleg';
 
 export type Environment = 'paper' | 'testnet' | 'live';
@@ -72,7 +74,7 @@ export interface OrderIntent {
   time_in_force: TimeInForce;
   trading_session?: TradingSession;
   extended_hours?: boolean;
-  order_class?: OrderClass;
+  order_class?: SingleLegOrderClass;
   position_intent?: string;
   replaces_order_id?: string;
   action?: string;

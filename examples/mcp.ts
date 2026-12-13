@@ -39,6 +39,8 @@ const guardedSchema = {
 
 type GuardedArgs = { requestId: string; symbol: string; quantity: string; limitPrice: string };
 
+const executedOrders = new Map<string, ExecutionReport>();
+
 const guardedPlace = createGuardHandler(client, {
   toIntent: (a: GuardedArgs): OrderIntent => ({
     intent_id: a.requestId,
@@ -55,17 +57,27 @@ const guardedPlace = createGuardHandler(client, {
     environment: 'paper',
     account_ref: 'external:paper-01',
     reference_price: '100000',
+    equity_usd: '15000',
+    available_margin_usd: '15000',
   }),
-  execute: async (approved): Promise<ExecutionReport> => ({
-    event_id: `ev_${crypto.randomUUID()}`,
-    type: 'order_acked',
-    state: 'working',
-    client_order_id: approved.client_order_id,
-    account_key: approved.account_key,
-    venue_order_id: `paper_${Date.now()}`,
-    venue_ts: new Date().toISOString(),
-    received_at: new Date().toISOString(),
-  }),
+  execute: async (approved): Promise<ExecutionReport> => {
+    // Deduplicate cross-call retries in the host executor using signed client_order_id
+    const existing = executedOrders.get(approved.client_order_id);
+    if (existing) return existing;
+
+    const report: ExecutionReport = {
+      event_id: `ev_${crypto.randomUUID()}`,
+      type: 'order_acked',
+      state: 'working',
+      client_order_id: approved.client_order_id,
+      account_key: approved.account_key,
+      venue_order_id: `paper_${Date.now()}`,
+      venue_ts: new Date().toISOString(),
+      received_at: new Date().toISOString(),
+    };
+    executedOrders.set(approved.client_order_id, report);
+    return report;
+  },
 });
 
 server.registerTool('guarded_place_order', { inputSchema: guardedSchema }, guardedPlace);

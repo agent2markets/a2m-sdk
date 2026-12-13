@@ -8,13 +8,7 @@ import type {
   PublicKey,
   SignedDecision,
 } from '@a2m-protocol/core';
-import {
-  A2MError,
-  createRequest,
-  hasSignedDecision,
-  readDecisionResult,
-  type ClientOptions,
-} from './http.js';
+import { A2MError, createRequest, hasSignedDecision, type ClientOptions } from './http.js';
 
 export interface DecisionResult {
   decision: SignedDecision;
@@ -50,7 +44,7 @@ export interface ApprovalRecord {
   decision_id?: string;
   status: string;
   reason?: string;
-  approved_by?: string;
+  reviewed_by?: string;
   created_at: string;
   expires_at: string;
   [key: string]: unknown;
@@ -72,15 +66,11 @@ export function createClient(options: ClientOptions) {
 
   return {
     check(intent: OrderIntent): Promise<DecisionResult> {
-      return request<DecisionResult>('POST', '/v2/finn/check', intent, {
-        parseResponse: readDecisionResult,
-      });
+      return request<DecisionResult>('POST', '/v2/finn/check', intent, { expectDecision: true });
     },
 
     place(intent: OrderIntent): Promise<PlaceResult> {
-      return request<PlaceResult>('POST', '/v2/orders', intent, {
-        parseResponse: readDecisionResult,
-      });
+      return request<PlaceResult>('POST', '/v2/orders', intent, { expectDecision: true });
     },
 
     getOrder(clientOrderId: string): Promise<OrderDetail> {
@@ -92,7 +82,7 @@ export function createClient(options: ClientOptions) {
         'POST',
         '/v2/finn/authorize',
         { intent, external_snapshot: snapshot },
-        { parseResponse: readDecisionResult }
+        { expectDecision: true }
       );
     },
 
@@ -116,8 +106,21 @@ export function createClient(options: ClientOptions) {
       return request<ApprovalLookup>('GET', `/v2/finn/approvals/${encodeURIComponent(approvalId)}`);
     },
 
-    reportExecution(event: ExecutionReport): Promise<ExecutionReportAck> {
-      return request<ExecutionReportAck>('POST', '/v2/finn/execution-reports', event);
+    async reportExecution(event: ExecutionReport): Promise<ExecutionReportAck> {
+      const body = await request<Partial<ExecutionReportAck>>(
+        'POST',
+        '/v2/finn/execution-reports',
+        event
+      );
+      if (!body || body.accepted !== true || typeof body.event_id !== 'string' || !body.event_id) {
+        throw new A2MError({
+          status: 200,
+          code: 'A2M_INVALID_RESPONSE',
+          message: 'POST /v2/finn/execution-reports response missing accepted=true and event_id',
+          body,
+        });
+      }
+      return { accepted: true, event_id: body.event_id };
     },
 
     async keys(): Promise<PublicKey[]> {

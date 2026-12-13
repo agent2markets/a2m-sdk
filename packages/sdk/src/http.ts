@@ -10,15 +10,8 @@ export interface ClientOptions {
 
 export interface RequestOptions {
   auth?: boolean;
-  parseResponse?: (response: Response, body: unknown) => unknown;
+  expectDecision?: boolean;
 }
-
-export type RequestFn = <T>(
-  method: string,
-  path: string,
-  body?: unknown,
-  options?: RequestOptions
-) => Promise<T>;
 
 export class A2MError extends Error {
   readonly status: number;
@@ -74,30 +67,7 @@ export function hasSignedDecision(body: unknown): body is { decision: SignedDeci
   return typeof inner.verdict === 'string' && typeof inner.decision_id === 'string';
 }
 
-export function readDecisionResult(response: Response, body: unknown): unknown {
-  const status = response.status;
-  if ((status === 200 || status === 202 || status === 422) && hasSignedDecision(body)) {
-    return body;
-  }
-  throw A2MError.fromResponse(status, body);
-}
-
-function readJsonResult(response: Response, body: unknown): unknown {
-  if (response.ok) return body;
-  throw A2MError.fromResponse(response.status, body);
-}
-
-async function readBodyOnce(response: Response): Promise<unknown> {
-  const text = await response.text();
-  if (!text) return undefined;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
-  }
-}
-
-export function createRequest(options: ClientOptions): RequestFn {
+export function createRequest(options: ClientOptions) {
   const baseUrl = options.baseUrl?.trim().replace(/\/+$/, '');
   if (!baseUrl) {
     throw new Error('baseUrl is required');
@@ -117,10 +87,7 @@ export function createRequest(options: ClientOptions): RequestFn {
       throw new Error(`Relative service path must start with "/": received "${path}"`);
     }
 
-    const headers: Record<string, string> = {
-      accept: 'application/json',
-    };
-
+    const headers: Record<string, string> = { accept: 'application/json' };
     if (reqOptions?.auth !== false) {
       const resolvedToken =
         typeof options.token === 'function' ? await options.token() : options.token;
@@ -152,8 +119,58 @@ export function createRequest(options: ClientOptions): RequestFn {
       });
     }
 
-    const parsedBody = await readBodyOnce(response);
-    const parser = reqOptions?.parseResponse ?? readJsonResult;
-    return parser(response, parsedBody) as T;
+    let rawText: string;
+    try {
+      rawText = await response.text();
+    } catch (err) {
+      throw new A2MError({
+        status: response.status,
+        code: 'A2M_RESPONSE_READ_ERROR',
+        message: err instanceof Error ? err.message : 'Failed reading response body from A2M service',
+        cause: err,
+      });
+    }
+
+    let parsed: unknown;
+    let isJson = false;
+    if (rawText.trim().length > 0) {
+      try {
+        parsed = JSON.parse(rawText);
+        isJson = true;
+      } catch {
+        parsed = rawText;
+      }
+    }
+
+    if (reqOptions?.expectDecision) {
+      const s = response.status;
+      if (isJson && (s === 200 || s === 202 || s === 422) && hasSignedDecision(parsed)) {
+        return parsed as T;
+      }
+      if (response.ok) {
+        throw new A2MError({
+          status: s,
+          code: isJson ? 'A2M_INVALID_RESPONSE' : 'A2M_INVALID_JSON',
+          message: isJson
+            ? `Expected signed decision in HTTP ${s} response`
+            : `Expected JSON response from A2M service (HTTP ${s})`,
+          body: parsed,
+        });
+      }
+      throw A2MError.fromResponse(s, parsed);
+    }
+
+    if (!response.ok) {
+      throw A2MError.fromResponse(response.status, parsed);
+    }
+    if (!isJson) {
+      throw new A2MError({
+        status: response.status,
+        code: 'A2M_INVALID_JSON',
+        message: `Expected JSON response from A2M service (HTTP ${response.status})`,
+        body: parsed,
+      });
+    }
+    return parsed as T;
   };
 }

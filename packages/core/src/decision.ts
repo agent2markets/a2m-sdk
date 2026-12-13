@@ -10,8 +10,7 @@ function getSubtleCrypto(): SubtleCrypto {
 }
 
 function isUnsupportedAlgorithmError(err: unknown): boolean {
-  if (!(err instanceof Error)) return false;
-  return err.name === 'NotSupportedError' || /Ed25519/i.test(err.message);
+  return err instanceof Error && err.name === 'NotSupportedError';
 }
 
 function bytesToHex(bytes: Uint8Array): string {

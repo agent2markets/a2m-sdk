@@ -21,6 +21,7 @@ export type {
   PublicKey,
   Side,
   SignedDecision,
+  SingleLegOrderClass,
   TimeInForce,
   TradingSession,
   Verdict,

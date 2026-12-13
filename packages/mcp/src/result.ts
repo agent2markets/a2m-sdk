@@ -17,39 +17,29 @@ export interface McpToolResult {
   isError?: boolean;
 }
 
-function textResult(
-  summary: string,
-  structuredContent: Record<string, unknown>,
+function toolResult(
+  text: string,
+  data: Record<string, unknown>,
   isError = false
 ): McpToolResult {
   return {
-    content: [{ type: 'text', text: summary }],
-    structuredContent,
-    ...(isError ? { isError: true } : {}),
+    content: [{ type: 'text', text }],
+    structuredContent: data,
+    ...(isError && { isError: true }),
   };
 }
 
 export function formatCheckResult(result: DecisionResult): McpToolResult {
   const d = result.decision.decision;
-  const isError = d.verdict === 'REJECT';
-  const summary =
+  const text =
     d.verdict === 'REJECT'
       ? `A2M check rejected (${d.code ?? 'A2M_REJECTED'}): ${d.message ?? 'order violates mandate'}`
-      : d.verdict === 'PENDING_APPROVAL'
-        ? `A2M check requires approval (decision_id=${d.decision_id}${d.approval_id ? `, approval_id=${d.approval_id}` : ''})`
-        : `A2M check ${d.verdict} (decision_id=${d.decision_id})`;
+      : `A2M check ${d.verdict} (decision_id=${d.decision_id})`;
 
-  return textResult(
-    summary,
-    {
-      verdict: d.verdict,
-      decision_id: d.decision_id,
-      ...(d.approval_id ? { approval_id: d.approval_id } : {}),
-      ...(d.code ? { code: d.code } : {}),
-      ...(d.message ? { message: d.message } : {}),
-      decision: result.decision,
-    },
-    isError
+  return toolResult(
+    text,
+    { verdict: d.verdict, decision: result.decision, shadow_hits: result.shadow_hits },
+    d.verdict === 'REJECT'
   );
 }
 
@@ -58,58 +48,27 @@ export function formatPlaceResult(result: PlaceResult): McpToolResult {
   const orderId = result.order?.client_order_id ?? result.client_order_id ?? d.client_order_id;
 
   if (result.status === 'unknown') {
-    return textResult(
-      `A2M order outcome unknown — do not blindly retry; query getOrder(${orderId ?? 'unknown'})`,
-      {
-        status: 'unknown',
-        verdict: d.verdict,
-        decision_id: d.decision_id,
-        ...(orderId ? { client_order_id: orderId } : {}),
-        ...(result.error ? { error: result.error } : {}),
-        decision: result.decision,
-      },
-      false
+    return toolResult(
+      `Order outcome unknown (client_order_id=${orderId ?? 'unknown'}). Query getOrder before retrying.`,
+      { ...result, verdict: d.verdict, client_order_id: orderId }
     );
   }
-
   if (d.verdict === 'REJECT') {
-    return textResult(
+    return toolResult(
       `A2M order rejected (${d.code ?? 'A2M_REJECTED'}): ${d.message ?? 'order violates mandate'}`,
-      {
-        verdict: d.verdict,
-        decision_id: d.decision_id,
-        ...(d.code ? { code: d.code } : {}),
-        ...(d.message ? { message: d.message } : {}),
-        decision: result.decision,
-      },
+      { ...result, verdict: d.verdict },
       true
     );
   }
-
   if (d.verdict === 'PENDING_APPROVAL') {
-    return textResult(
-      `A2M order pending human approval (approval_id=${d.approval_id ?? 'unknown'}, decision_id=${d.decision_id})`,
-      {
-        status: 'pending_approval',
-        verdict: d.verdict,
-        decision_id: d.decision_id,
-        ...(d.approval_id ? { approval_id: d.approval_id } : {}),
-        decision: result.decision,
-      },
-      false
+    return toolResult(
+      `A2M order pending approval (approval_id=${d.approval_id ?? 'unknown'}, decision_id=${d.decision_id})`,
+      { ...result, verdict: d.verdict }
     );
   }
-
-  return textResult(
-    `A2M order ${d.verdict} (client_order_id=${orderId ?? 'n/a'}, state=${result.order?.state ?? 'submitted'})`,
-    {
-      verdict: d.verdict,
-      decision_id: d.decision_id,
-      ...(orderId ? { client_order_id: orderId } : {}),
-      ...(result.order ? { order: result.order } : {}),
-      decision: result.decision,
-    },
-    false
+  return toolResult(
+    `Order ${result.order?.state ?? 'submitted'} (client_order_id=${orderId ?? 'n/a'})`,
+    { ...result, verdict: d.verdict, client_order_id: orderId }
   );
 }
 
@@ -120,125 +79,86 @@ export function formatGuardOutcome(params: {
   reportError?: unknown;
   executeError?: unknown;
 }): McpToolResult {
-  const d = params.signedDecision.decision;
+  const { signedDecision, report, ack, reportError, executeError } = params;
+  const d = signedDecision.decision;
 
-  if (params.executeError !== undefined) {
-    const msg =
-      params.executeError instanceof Error ? params.executeError.message : String(params.executeError);
-    return textResult(
-      `External execution failed or timed out (client_order_id=${d.client_order_id ?? 'unknown'}): ${msg}. Reconcile with the venue before retrying.`,
+  if (executeError !== undefined) {
+    const message = executeError instanceof Error ? executeError.message : String(executeError);
+    return toolResult(
+      `External execution error (client_order_id=${d.client_order_id ?? 'unknown'}): ${message}. Reconcile with the venue before retrying.`,
       {
-        status: 'execution_error',
         verdict: d.verdict,
-        decision_id: d.decision_id,
-        ...(d.client_order_id ? { client_order_id: d.client_order_id } : {}),
-        error: { code: 'A2M_EXECUTION_ERROR', message: msg },
-        decision: params.signedDecision,
+        client_order_id: d.client_order_id,
+        error: { code: 'A2M_EXECUTION_ERROR', message },
+        decision: signedDecision,
       },
       true
     );
   }
 
-  if (params.reportError !== undefined && params.report) {
-    const msg =
-      params.reportError instanceof Error ? params.reportError.message : String(params.reportError);
-    return textResult(
-      `Executed externally (client_order_id=${d.client_order_id ?? 'unknown'}) but reportExecution failed (${msg}). Replay reportExecution with event_id=${params.report.event_id} without re-executing.`,
+  if (reportError !== undefined && report) {
+    const message = reportError instanceof Error ? reportError.message : String(reportError);
+    return toolResult(
+      `Venue returned state=${report.state ?? report.type} (client_order_id=${d.client_order_id ?? 'unknown'}), but reportExecution failed: ${message}. Replay reportExecution with event_id=${report.event_id} without re-executing.`,
       {
-        status: 'report_pending',
         verdict: d.verdict,
-        decision_id: d.decision_id,
-        ...(d.client_order_id ? { client_order_id: d.client_order_id } : {}),
-        report: params.report,
-        error: { code: 'A2M_REPORT_FAILED', message: msg },
-        decision: params.signedDecision,
+        order_state: report.state ?? report.type,
+        client_order_id: d.client_order_id,
+        report,
+        error: { code: 'A2M_REPORT_FAILED', message },
+        decision: signedDecision,
       },
       true
     );
   }
 
-  if (d.verdict === 'REJECT') {
-    return textResult(
-      `A2M guard rejected (${d.code ?? 'A2M_REJECTED'}): ${d.message ?? 'order violates mandate'}`,
-      {
-        status: 'rejected',
-        verdict: d.verdict,
-        decision_id: d.decision_id,
-        ...(d.code ? { code: d.code } : {}),
-        ...(d.message ? { message: d.message } : {}),
-        decision: params.signedDecision,
-      },
-      true
+  if (!report) {
+    const isRejected = d.verdict === 'REJECT';
+    const text = isRejected
+      ? `A2M guard rejected (${d.code ?? 'A2M_REJECTED'}): ${d.message ?? 'order violates mandate'}`
+      : d.verdict === 'PENDING_APPROVAL'
+        ? `A2M guard pending approval (approval_id=${d.approval_id ?? 'unknown'}, decision_id=${d.decision_id})`
+        : `A2M guard ${d.verdict} (decision_id=${d.decision_id}); external executor not invoked`;
+    return toolResult(
+      text,
+      { verdict: d.verdict, decision: signedDecision },
+      isRejected
     );
   }
 
-  if (d.verdict === 'PENDING_APPROVAL') {
-    return textResult(
-      `A2M guard requires human approval (approval_id=${d.approval_id ?? 'unknown'}, decision_id=${d.decision_id})`,
-      {
-        status: 'pending_approval',
-        verdict: d.verdict,
-        decision_id: d.decision_id,
-        ...(d.approval_id ? { approval_id: d.approval_id } : {}),
-        decision: params.signedDecision,
-      },
-      false
-    );
-  }
+  const orderState = report.state ?? report.type;
+  const venueRejected = report.state === 'rejected' || report.type === 'order_rejected';
+  const text = venueRejected
+    ? `Venue rejected order (client_order_id=${d.client_order_id ?? 'n/a'}): ${report.reason ?? 'rejected'}; report acknowledged (event_id=${ack?.event_id ?? report.event_id})`
+    : `Order ${orderState} (client_order_id=${d.client_order_id ?? 'n/a'}, event_id=${ack?.event_id ?? report.event_id})`;
 
-  if (d.verdict === 'CHECK_PASS') {
-    return textResult(
-      `A2M guard check passed (decision_id=${d.decision_id}); external executor was not invoked`,
-      {
-        status: 'check_pass',
-        verdict: d.verdict,
-        decision_id: d.decision_id,
-        decision: params.signedDecision,
-      },
-      false
-    );
-  }
-
-  return textResult(
-    `A2M guard ${d.verdict} and executed (client_order_id=${d.client_order_id ?? 'n/a'}, event_id=${params.ack?.event_id ?? 'n/a'})`,
+  return toolResult(
+    text,
     {
-      status: 'executed',
       verdict: d.verdict,
-      decision_id: d.decision_id,
-      ...(d.client_order_id ? { client_order_id: d.client_order_id } : {}),
-      ...(d.requested_qty ? { requested_qty: d.requested_qty } : {}),
-      ...(d.qty ? { qty: d.qty } : {}),
-      ...(params.report ? { report: params.report } : {}),
-      ...(params.ack ? { ack: params.ack } : {}),
-      decision: params.signedDecision,
+      order_state: orderState,
+      event_type: report.type,
+      client_order_id: d.client_order_id,
+      report,
+      ack,
+      decision: signedDecision,
     },
-    false
+    venueRejected
   );
 }
 
 export function formatErrorResult(err: unknown, fallbackCode = 'A2M_ERROR'): McpToolResult {
   if (err instanceof A2MError) {
-    return textResult(
+    return toolResult(
       `A2M error (${err.code}): ${err.message}`,
-      {
-        error: {
-          code: err.code,
-          status: err.status,
-          message: err.message,
-        },
-      },
+      { error: { code: err.code, status: err.status, message: err.message } },
       true
     );
   }
   const message = err instanceof Error ? err.message : String(err);
-  return textResult(
+  return toolResult(
     `A2M error (${fallbackCode}): ${message}`,
-    {
-      error: {
-        code: fallbackCode,
-        message,
-      },
-    },
+    { error: { code: fallbackCode, message } },
     true
   );
 }

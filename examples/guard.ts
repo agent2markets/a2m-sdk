@@ -32,6 +32,8 @@ const snapshot: ExternalSnapshot = {
   environment: 'paper',
   account_ref: 'external:paper-01',
   reference_price: '100000',
+  equity_usd: '15000',
+  available_margin_usd: '15000',
   open_orders_count: 0,
   current_position_qty: '0',
   working_buy_qty: '0',
